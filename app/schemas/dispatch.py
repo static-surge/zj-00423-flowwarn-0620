@@ -1,6 +1,12 @@
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List
 from pydantic import BaseModel, Field
+
+
+class AffectedNodeInfo(BaseModel):
+    id: int
+    name: str
+    type: str
 
 
 class DispatchResponse(BaseModel):
@@ -19,6 +25,7 @@ class DispatchResponse(BaseModel):
     response_minutes: Optional[float]
     diversion_count: int
     created_at: datetime
+    affected_nodes: Optional[List[AffectedNodeInfo]] = []
 
     class Config:
         from_attributes = True

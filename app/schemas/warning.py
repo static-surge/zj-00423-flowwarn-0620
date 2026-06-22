@@ -3,6 +3,12 @@ from typing import Optional, List, Dict
 from pydantic import BaseModel, Field
 
 
+class WarningNodeInfo(BaseModel):
+    id: int
+    name: str
+    type: str
+
+
 class WarningResponse(BaseModel):
     id: int
     warning_type: str
@@ -18,6 +24,8 @@ class WarningResponse(BaseModel):
     start_time: datetime
     is_active: bool
     related_event_id: Optional[int]
+    is_aggregated: Optional[bool] = False
+    aggregated_nodes: Optional[List[WarningNodeInfo]] = []
 
     class Config:
         from_attributes = True

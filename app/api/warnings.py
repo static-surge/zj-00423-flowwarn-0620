@@ -70,6 +70,15 @@ def get_warning_advices(
     result = []
     for a in advices:
         node = db.query(Node).filter(Node.id == a.target_node_id).first() if a.target_node_id else None
+        affected_nodes = []
+        if a.affected_node_ids:
+            affected_ids = [int(x) for x in a.affected_node_ids.split(",") if x]
+            if affected_ids:
+                affected_objs = db.query(Node).filter(Node.id.in_(affected_ids)).all()
+                affected_nodes = [
+                    {"id": n.id, "name": n.name, "type": n.node_type}
+                    for n in affected_objs
+                ]
         result.append({
             "id": a.id,
             "type": a.advice_type,
@@ -81,6 +90,7 @@ def get_warning_advices(
             "expected_effect": a.expected_effect,
             "status": a.status,
             "created_at": a.created_at.isoformat(),
+            "affected_nodes": affected_nodes,
         })
 
     return ResponseModel(data=result)

@@ -22,6 +22,8 @@ class Warning(Base):
     is_verified = Column(Boolean, default=False)  # 是否被实际情况验证
     hit_result = Column(String(20))  # hit, missed, false_alarm
     related_event_id = Column(Integer)
+    is_aggregated = Column(Boolean, default=False)  # 是否为归并后的聚合预警
+    aggregated_node_ids = Column(String(500))  # 归并的节点ID列表，逗号分隔
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

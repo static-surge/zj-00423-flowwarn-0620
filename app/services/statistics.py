@@ -65,7 +65,7 @@ class StatisticsAnalyzer:
     def _get_warnings_in_period(
         self, start_time: datetime, end_time: datetime
     ) -> List[Warning]:
-        return (
+        all_warnings = (
             self.db.query(Warning)
             .filter(
                 Warning.start_time >= start_time,
@@ -73,6 +73,25 @@ class StatisticsAnalyzer:
             )
             .all()
         )
+        return self._deduplicate_warnings(all_warnings)
+
+    def _deduplicate_warnings(self, warnings: List[Warning]) -> List[Warning]:
+        aggregated_ids = set()
+        for w in warnings:
+            if w.is_aggregated and w.aggregated_node_ids:
+                for nid in w.aggregated_node_ids.split(","):
+                    if nid.strip():
+                        aggregated_ids.add((int(nid), w.warning_type))
+
+        result = []
+        for w in warnings:
+            if w.is_aggregated:
+                result.append(w)
+            else:
+                key = (w.node_id, w.warning_type)
+                if key not in aggregated_ids:
+                    result.append(w)
+        return result
 
     def _calculate_warning_stats(self, warnings: List[Warning]) -> Dict:
         total = len(warnings)
@@ -82,6 +101,15 @@ class StatisticsAnalyzer:
 
         verified = sum(1 for w in warnings if w.is_verified)
         hit_rate = hits / verified if verified > 0 else 0.0
+
+        aggregated_count = sum(1 for w in warnings if w.is_aggregated)
+        single_count = total - aggregated_count
+        nodes_covered = 0
+        for w in warnings:
+            if w.is_aggregated and w.aggregated_node_ids:
+                nodes_covered += len([x for x in w.aggregated_node_ids.split(",") if x.strip()])
+            else:
+                nodes_covered += 1
 
         return {
             "total_warnings": total,
@@ -185,6 +213,8 @@ class StatisticsAnalyzer:
             .all()
         )
 
+        dispatches = self._deduplicate_dispatches(dispatches)
+
         total = len(dispatches)
         accepted = sum(1 for d in dispatches if d.status in ["accepted", "executed"])
 
@@ -202,6 +232,35 @@ class StatisticsAnalyzer:
             "avg_response_minutes": round(avg_response, 2),
         }
 
+    def _deduplicate_dispatches(self, dispatches: List[DispatchAdvice]) -> List[DispatchAdvice]:
+        warnings_in_period = set()
+        for d in dispatches:
+            if d.warning_id:
+                warnings_in_period.add(d.warning_id)
+
+        if not warnings_in_period:
+            return dispatches
+
+        warnings = self.db.query(Warning).filter(Warning.id.in_(list(warnings_in_period))).all()
+        warning_map = {w.id: w for w in warnings}
+
+        aggregated_warning_map = {}
+        for w in warnings:
+            if w.is_aggregated and w.aggregated_node_ids:
+                for nid in w.aggregated_node_ids.split(","):
+                    if nid.strip():
+                        aggregated_warning_map[(int(nid), w.warning_type)] = w.id
+
+        result = []
+        for d in dispatches:
+            w = warning_map.get(d.warning_id)
+            if w and not w.is_aggregated:
+                key = (w.node_id, w.warning_type)
+                if key in aggregated_warning_map:
+                    continue
+            result.append(d)
+        return result
+
     def _calculate_diversion_stats(
         self, start_time: datetime, end_time: datetime
     ) -> Dict:
@@ -216,6 +275,7 @@ class StatisticsAnalyzer:
             .all()
         )
 
+        diversions = self._deduplicate_dispatches(diversions)
         total_diversion = sum(d.diversion_count for d in diversions)
 
         total_visitors = (
@@ -381,6 +441,8 @@ class StatisticsAnalyzer:
             .filter(DispatchAdvice.created_at >= since)
             .all()
         )
+
+        dispatches = self._deduplicate_dispatches(dispatches)
 
         by_type = {}
         for d in dispatches:

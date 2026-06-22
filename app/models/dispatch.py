@@ -21,6 +21,7 @@ class DispatchAdvice(Base):
     response_minutes = Column(Float)  # 响应时间（分钟）
     executed_at = Column(DateTime)
     diversion_count = Column(Integer, default=0)  # 实际分流人数
+    affected_node_ids = Column(String(500))  # 涉及的拥堵节点ID列表，逗号分隔
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

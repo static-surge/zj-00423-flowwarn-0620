@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.api.deps import get_predictor
 from app.services.predictor import CrowdPredictor
 from app.schemas.warning import ForecastResponse
 from app.schemas.common import ResponseModel
@@ -15,7 +16,7 @@ router = APIRouter()
 def run_forecast(
     node_id: int,
     forecast_hours: int = Query(24, description="预测小时数"),
-    predictor: CrowdPredictor = Depends(),
+    predictor: CrowdPredictor = Depends(get_predictor),
 ):
     forecasts = predictor.predict_node_crowd(node_id, forecast_hours)
 
@@ -39,7 +40,7 @@ def run_forecast(
 @router.post("/all", response_model=ResponseModel)
 def run_forecast_all(
     forecast_hours: int = Query(24, description="预测小时数"),
-    predictor: CrowdPredictor = Depends(),
+    predictor: CrowdPredictor = Depends(get_predictor),
 ):
     all_forecasts = predictor.predict_all_nodes(forecast_hours)
     total = sum(len(f) for f in all_forecasts.values())
@@ -50,7 +51,7 @@ def run_forecast_all(
 @router.get("/summary", response_model=ResponseModel)
 def get_forecast_summary(
     node_id: Optional[int] = Query(None, description="节点ID（可选）"),
-    predictor: CrowdPredictor = Depends(),
+    predictor: CrowdPredictor = Depends(get_predictor),
 ):
     summary = predictor.get_forecast_summary(node_id)
     return ResponseModel(data=summary)
@@ -59,7 +60,7 @@ def get_forecast_summary(
 @router.get("/node/{node_id}/hourly", response_model=ResponseModel)
 def get_hourly_distribution(
     node_id: int,
-    predictor: CrowdPredictor = Depends(),
+    predictor: CrowdPredictor = Depends(get_predictor),
 ):
     distribution = predictor.get_hourly_distribution(node_id)
     return ResponseModel(data=distribution)

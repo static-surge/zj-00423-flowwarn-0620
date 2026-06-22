@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.api.deps import get_warning_engine, get_dispatcher
 from app.services.warning_engine import WarningEngine
 from app.services.dispatcher import DispatchAdvisor
 from app.schemas.warning import WarningResponse, WarningResolve
@@ -15,8 +16,8 @@ router = APIRouter()
 @router.post("/generate", response_model=ResponseModel)
 def generate_warnings(
     look_ahead_hours: int = Query(3, description="提前多少小时预警"),
-    warning_engine: WarningEngine = Depends(),
-    dispatcher: DispatchAdvisor = Depends(),
+    warning_engine: WarningEngine = Depends(get_warning_engine),
+    dispatcher: DispatchAdvisor = Depends(get_dispatcher),
 ):
     warnings = warning_engine.generate_warnings(look_ahead_hours)
 
@@ -33,7 +34,7 @@ def generate_warnings(
 @router.get("/active", response_model=ResponseModel)
 def get_active_warnings(
     warning_type: Optional[str] = Query(None, description="预警类型: cable_car, trail, parking, shuttle"),
-    warning_engine: WarningEngine = Depends(),
+    warning_engine: WarningEngine = Depends(get_warning_engine),
 ):
     warnings = warning_engine.get_active_warnings(warning_type)
     return ResponseModel(data=warnings)
@@ -43,7 +44,7 @@ def get_active_warnings(
 def resolve_warning(
     warning_id: int,
     resolve_data: WarningResolve,
-    warning_engine: WarningEngine = Depends(),
+    warning_engine: WarningEngine = Depends(get_warning_engine),
 ):
     warning = warning_engine.resolve_warning(warning_id, resolve_data.hit_result)
     if not warning:

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.api.deps import get_event_handler
 from app.services.event_handler import EventHandler
 from app.schemas.event import (
     WeatherEventCreate,
@@ -15,7 +16,7 @@ router = APIRouter()
 @router.post("/weather", response_model=ResponseModel)
 def create_weather_event(
     event_data: WeatherEventCreate,
-    event_handler: EventHandler = Depends(),
+    event_handler: EventHandler = Depends(get_event_handler),
 ):
     event = event_handler.create_weather_event(**event_data.model_dump())
     return ResponseModel(
@@ -27,7 +28,7 @@ def create_weather_event(
 @router.post("/group-arrival", response_model=ResponseModel)
 def create_group_arrival_event(
     event_data: GroupEventCreate,
-    event_handler: EventHandler = Depends(),
+    event_handler: EventHandler = Depends(get_event_handler),
 ):
     event = event_handler.create_group_arrival_event(**event_data.model_dump())
     return ResponseModel(
@@ -39,7 +40,7 @@ def create_group_arrival_event(
 @router.post("/spot-closed", response_model=ResponseModel)
 def create_spot_closed_event(
     event_data: SpotClosedEventCreate,
-    event_handler: EventHandler = Depends(),
+    event_handler: EventHandler = Depends(get_event_handler),
 ):
     event = event_handler.create_spot_closed_event(**event_data.model_dump())
     return ResponseModel(
@@ -50,7 +51,7 @@ def create_spot_closed_event(
 
 @router.get("/active", response_model=ResponseModel)
 def get_active_events(
-    event_handler: EventHandler = Depends(),
+    event_handler: EventHandler = Depends(get_event_handler),
 ):
     events = event_handler.get_active_events()
     return ResponseModel(data=events)
@@ -59,7 +60,7 @@ def get_active_events(
 @router.post("/{event_id}/resolve", response_model=ResponseModel)
 def resolve_event(
     event_id: int,
-    event_handler: EventHandler = Depends(),
+    event_handler: EventHandler = Depends(get_event_handler),
 ):
     event = event_handler.resolve_event(event_id)
     if not event:
@@ -71,7 +72,7 @@ def resolve_event(
 @router.get("/{event_id}/impact", response_model=ResponseModel)
 def get_event_impact(
     event_id: int,
-    event_handler: EventHandler = Depends(),
+    event_handler: EventHandler = Depends(get_event_handler),
 ):
     impact = event_handler.get_event_impact_summary(event_id)
     if not impact:

@@ -49,6 +49,39 @@ def test_warnings():
     warning_engine = WarningEngine(db)
     dispatcher = DispatchAdvisor(db)
 
+    from app.models import Forecast as ForecastModel
+    from app.models import Node as NodeModel
+
+    cable_car_node = db.query(NodeModel).filter(NodeModel.id == 1).first()
+    trail_node = db.query(NodeModel).filter(NodeModel.id == 10).first()
+
+    now = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+
+    high_risk_data = [
+        (cable_car_node.id, 0.88, 0),
+        (cable_car_node.id, 0.92, 1),
+        (cable_car_node.id, 0.95, 2),
+        (trail_node.id, 0.85, 0),
+        (trail_node.id, 0.90, 1),
+    ]
+
+    for node_id, score, hour_offset in high_risk_data:
+        node = db.query(NodeModel).filter(NodeModel.id == node_id).first()
+        forecast = ForecastModel(
+            node_id=node_id,
+            forecast_hour=now + timedelta(hours=hour_offset),
+            forecast_horizon=hour_offset,
+            predicted_crowd_level="严重拥堵" if score >= 0.85 else "中度拥堵",
+            predicted_crowd_score=score,
+            predicted_passenger_count=int(node.capacity * score),
+            predicted_occupancy=score,
+            confidence=0.85,
+            model_version="v1.0",
+        )
+        db.add(forecast)
+    db.commit()
+    print(f"✓ 已插入 {len(high_risk_data)} 条高风险预测数据")
+
     print(f"\n提前3小时扫描所有节点，生成预警...")
     warnings = warning_engine.generate_warnings(look_ahead_hours=3)
 
@@ -67,7 +100,7 @@ def test_warnings():
                 print(f"    · [{a.advice_type_cn}] {a.title}")
 
     db.close()
-    return len(warnings) > 0
+    return len(active) > 0
 
 
 def test_events():

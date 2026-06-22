@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.api.deps import get_dispatcher
 from app.services.dispatcher import DispatchAdvisor
 from app.schemas.dispatch import DispatchExecute, DispatchDiversion
 from app.schemas.common import ResponseModel
@@ -9,7 +10,7 @@ router = APIRouter()
 
 @router.get("/pending", response_model=ResponseModel)
 def get_pending_advices(
-    dispatcher: DispatchAdvisor = Depends(),
+    dispatcher: DispatchAdvisor = Depends(get_dispatcher),
 ):
     advices = dispatcher.get_pending_advices()
     return ResponseModel(data=advices)
@@ -19,7 +20,7 @@ def get_pending_advices(
 def execute_dispatch(
     advice_id: int,
     execute_data: DispatchExecute,
-    dispatcher: DispatchAdvisor = Depends(),
+    dispatcher: DispatchAdvisor = Depends(get_dispatcher),
 ):
     advice = dispatcher.execute_dispatch(advice_id, execute_data.executor)
     if not advice:
@@ -35,7 +36,7 @@ def execute_dispatch(
 def complete_dispatch(
     advice_id: int,
     diversion_data: DispatchDiversion,
-    dispatcher: DispatchAdvisor = Depends(),
+    dispatcher: DispatchAdvisor = Depends(get_dispatcher),
 ):
     advice = dispatcher.update_diversion_count(advice_id, diversion_data.diversion_count)
     if not advice:
@@ -49,7 +50,7 @@ def complete_dispatch(
 @router.post("/{advice_id}/reject", response_model=ResponseModel)
 def reject_dispatch(
     advice_id: int,
-    dispatcher: DispatchAdvisor = Depends(),
+    dispatcher: DispatchAdvisor = Depends(get_dispatcher),
 ):
     advice = dispatcher.reject_dispatch(advice_id)
     if not advice:

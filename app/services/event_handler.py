@@ -3,13 +3,16 @@ from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
 
 from app.models import SpecialEvent, Warning, Node, Forecast
+from app.models.event_impact import EventImpact
 from app.services.warning_engine import WarningEngine
+from app.services.dispatcher import DispatchAdvisor
 
 
 class EventHandler:
     def __init__(self, db: Session):
         self.db = db
         self.warning_engine = WarningEngine(db)
+        self.dispatcher = DispatchAdvisor(db)
         self.event_type_config = {
             "weather": {
                 "cn": "天气事件",
@@ -53,6 +56,8 @@ class EventHandler:
             weather_condition, 1.2
         )
 
+        before_snapshots = self._snapshot_node_states(affected_node_ids)
+
         event = SpecialEvent(
             event_type="weather",
             event_type_cn=self.event_type_config["weather"]["cn"],
@@ -71,7 +76,7 @@ class EventHandler:
         self.db.commit()
         self.db.refresh(event)
 
-        self._reevaluate_risks(event)
+        self._reevaluate_risks(event, before_snapshots)
 
         return event
 
@@ -91,6 +96,8 @@ class EventHandler:
 
         title = f"团队入园：{group_size}人团队预计{start_time.strftime('%H:%M')}到达"
 
+        before_snapshots = self._snapshot_node_states(affected_node_ids)
+
         event = SpecialEvent(
             event_type="group_arrival",
             event_type_cn=self.event_type_config["group_arrival"]["cn"],
@@ -109,7 +116,7 @@ class EventHandler:
         self.db.commit()
         self.db.refresh(event)
 
-        self._reevaluate_risks(event)
+        self._reevaluate_risks(event, before_snapshots)
 
         return event
 
@@ -135,6 +142,8 @@ class EventHandler:
         nearby_nodes = self._find_nearby_nodes(closed_spot_id)
         all_affected = list(set(nearby_nodes + (affected_node_ids or [])))
 
+        before_snapshots = self._snapshot_node_states(all_affected)
+
         event = SpecialEvent(
             event_type="spot_closed",
             event_type_cn=self.event_type_config["spot_closed"]["cn"],
@@ -153,11 +162,56 @@ class EventHandler:
         self.db.commit()
         self.db.refresh(event)
 
-        self._reevaluate_risks(event)
+        self._reevaluate_risks(event, before_snapshots)
 
         return event
 
-    def _reevaluate_risks(self, event: SpecialEvent):
+    def _snapshot_node_states(
+        self, affected_node_ids: Optional[List[int]]
+    ) -> Dict[int, Dict]:
+        if affected_node_ids:
+            node_ids = affected_node_ids
+        else:
+            active_nodes = self.db.query(Node).filter(Node.is_active == True).all()
+            node_ids = [n.id for n in active_nodes]
+
+        snapshots = {}
+        now = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+
+        for node_id in node_ids:
+            forecast = (
+                self.db.query(Forecast)
+                .filter(
+                    Forecast.node_id == node_id,
+                    Forecast.forecast_hour == now,
+                )
+                .order_by(Forecast.created_at.desc())
+                .first()
+            )
+
+            score = forecast.predicted_crowd_score if forecast else 0.0
+            level = forecast.predicted_crowd_level if forecast else "畅通"
+
+            active_warning_count = (
+                self.db.query(Warning)
+                .filter(
+                    Warning.node_id == node_id,
+                    Warning.is_active == True,
+                )
+                .count()
+            )
+
+            snapshots[node_id] = {
+                "score": round(score, 4),
+                "level": level,
+                "active_warnings": active_warning_count,
+            }
+
+        return snapshots
+
+    def _reevaluate_risks(
+        self, event: SpecialEvent, before_snapshots: Dict[int, Dict]
+    ):
         new_warnings = self.warning_engine.reevaluate_with_event(event)
 
         for warning in new_warnings:
@@ -166,6 +220,79 @@ class EventHandler:
         self.db.commit()
 
         self._update_forecasts_with_event(event)
+
+        all_advices = []
+        for warning in new_warnings:
+            if warning.is_active:
+                advices = self.dispatcher.generate_dispatch_advices(warning)
+                all_advices.extend(advices)
+
+        self._record_impacts(event, before_snapshots, new_warnings, all_advices)
+
+    def _record_impacts(
+        self,
+        event: SpecialEvent,
+        before_snapshots: Dict[int, Dict],
+        new_warnings: List[Warning],
+        advices: List,
+    ):
+        if event.affected_node_ids:
+            node_ids = [int(x) for x in event.affected_node_ids.split(",")]
+        else:
+            active_nodes = self.db.query(Node).filter(Node.is_active == True).all()
+            node_ids = [n.id for n in active_nodes]
+
+        event_warning_node_ids = {w.node_id for w in new_warnings}
+
+        advice_by_node: Dict[int, List] = {}
+        for advice in advices:
+            nid = advice.target_node_id
+            if nid is not None:
+                advice_by_node.setdefault(nid, []).append(advice)
+
+        for node_id in node_ids:
+            before = before_snapshots.get(node_id, {"score": 0.0, "level": "畅通", "active_warnings": 0})
+
+            after_forecast = (
+                self.db.query(Forecast)
+                .filter(
+                    Forecast.node_id == node_id,
+                    Forecast.forecast_hour == datetime.utcnow().replace(minute=0, second=0, microsecond=0),
+                )
+                .order_by(Forecast.created_at.desc())
+                .first()
+            )
+            after_score = after_forecast.predicted_crowd_score if after_forecast else min(1.0, before["score"] * event.risk_multiplier)
+            after_level = after_forecast.predicted_crowd_level if after_forecast else self._get_crowd_level(after_score)
+
+            after_warning_count = (
+                self.db.query(Warning)
+                .filter(
+                    Warning.node_id == node_id,
+                    Warning.is_active == True,
+                )
+                .count()
+            )
+
+            node_advices = advice_by_node.get(node_id, [])
+            advice_types = ",".join(sorted(set(a.advice_type for a in node_advices))) if node_advices else ""
+
+            impact = EventImpact(
+                event_id=event.id,
+                node_id=node_id,
+                congestion_before_score=before["score"],
+                congestion_before_level=before["level"],
+                congestion_after_score=round(after_score, 4),
+                congestion_after_level=after_level,
+                warnings_before_count=before["active_warnings"],
+                warnings_after_count=after_warning_count,
+                warnings_triggered=1 if node_id in event_warning_node_ids else 0,
+                advices_generated=len(node_advices),
+                advices_types=advice_types,
+            )
+            self.db.add(impact)
+
+        self.db.commit()
 
     def _update_forecasts_with_event(self, event: SpecialEvent):
         if event.affected_node_ids:
@@ -331,6 +458,19 @@ class EventHandler:
             len(event.affected_node_ids.split(",")) if event.affected_node_ids else 0
         )
 
+        impacts = (
+            self.db.query(EventImpact)
+            .filter(EventImpact.event_id == event_id)
+            .all()
+        )
+
+        total_advices = sum(i.advices_generated for i in impacts)
+        advice_type_set = set()
+        for i in impacts:
+            if i.advices_types:
+                for t in i.advices_types.split(","):
+                    advice_type_set.add(t)
+
         return {
             "event_id": event.id,
             "title": event.title,
@@ -339,4 +479,42 @@ class EventHandler:
             "total_warnings_generated": len(related_warnings),
             "warnings_by_level": warning_levels,
             "active_warnings": len([w for w in related_warnings if w.is_active]),
+            "total_advices_generated": total_advices,
+            "advice_types": sorted(advice_type_set),
         }
+
+    def get_event_impact_detail(self, event_id: int) -> List[Dict]:
+        impacts = (
+            self.db.query(EventImpact)
+            .filter(EventImpact.event_id == event_id)
+            .all()
+        )
+
+        result = []
+        for impact in impacts:
+            node = self.db.query(Node).filter(Node.id == impact.node_id).first()
+            result.append(
+                {
+                    "node_id": impact.node_id,
+                    "node_name": node.name if node else "Unknown",
+                    "node_type": node.node_type if node else None,
+                    "before": {
+                        "congestion_score": impact.congestion_before_score,
+                        "congestion_level": impact.congestion_before_level,
+                        "active_warnings": impact.warnings_before_count,
+                    },
+                    "after": {
+                        "congestion_score": impact.congestion_after_score,
+                        "congestion_level": impact.congestion_after_level,
+                        "active_warnings": impact.warnings_after_count,
+                    },
+                    "delta_score": round(
+                        impact.congestion_after_score - impact.congestion_before_score, 4
+                    ),
+                    "level_escalated": impact.congestion_after_level != impact.congestion_before_level,
+                    "warnings_triggered": impact.warnings_triggered,
+                    "advices_generated": impact.advices_generated,
+                    "advice_types": impact.advices_types.split(",") if impact.advices_types else [],
+                }
+            )
+        return result

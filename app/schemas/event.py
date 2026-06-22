@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Dict
 from pydantic import BaseModel, Field
 
 
@@ -49,3 +49,94 @@ class EventResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class NodeImpactBefore(BaseModel):
+    congestion_score: float
+    congestion_level: str
+    active_warnings: int
+
+
+class NodeImpactAfter(BaseModel):
+    congestion_score: float
+    congestion_level: str
+    active_warnings: int
+
+
+class EventImpactDetailItem(BaseModel):
+    node_id: int
+    node_name: str
+    node_type: Optional[str]
+    before: NodeImpactBefore
+    after: NodeImpactAfter
+    delta_score: float
+    level_escalated: bool
+    warnings_triggered: int
+    advices_generated: int
+    advice_types: List[str]
+
+
+class EventImpactSummaryResponse(BaseModel):
+    event_id: int
+    title: str
+    risk_multiplier: float
+    affected_nodes_count: int
+    total_warnings_generated: int
+    warnings_by_level: Dict[str, int] = {}
+    active_warnings: int
+    total_advices_generated: int
+    advice_types: List[str]
+
+
+class EventHitRatePeriod(BaseModel):
+    period_start: str
+    period_end: str
+    total_warnings: int
+    hit_rate: float
+    hits: int
+    false_alarms: int
+
+
+class EventResponsePeriod(BaseModel):
+    total_dispatches: int
+    avg_response_minutes: float
+    accepted: int
+
+
+class EventHitRateComparisonResponse(BaseModel):
+    event_id: int
+    event_title: str
+    event_type: str
+    window_hours: int
+    before: EventHitRatePeriod
+    after: EventHitRatePeriod
+    event_triggered_warnings: int
+    event_triggered_hit_rate: float
+    non_event_warnings: int
+    hit_rate_change: float
+
+
+class EventResponseComparisonResponse(BaseModel):
+    event_id: int
+    event_title: str
+    window_hours: int
+    before: EventResponsePeriod
+    after: EventResponsePeriod
+    event_triggered: EventResponsePeriod
+    response_time_change: float
+    congestion_delta_avg: float
+    nodes_escalated: int
+
+
+class EventImpactOverviewItem(BaseModel):
+    event_id: int
+    event_type: str
+    title: str
+    start_time: str
+    risk_multiplier: float
+    affected_nodes: int
+    avg_congestion_delta: float
+    nodes_escalated: int
+    warnings_triggered: int
+    advices_generated: int
+    hit_rate: float

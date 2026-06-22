@@ -7,6 +7,7 @@ from app.models.warning import Warning
 from app.models.dispatch import DispatchAdvice
 from app.models.event import SpecialEvent
 from app.models.stats import Statistics
+from app.models.event_impact import EventImpact
 
 __all__ = [
     "Node",
@@ -18,4 +19,5 @@ __all__ = [
     "DispatchAdvice",
     "SpecialEvent",
     "Statistics",
+    "EventImpact",
 ]

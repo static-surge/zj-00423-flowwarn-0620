@@ -10,7 +10,9 @@ from app.models import (
     PassengerFlow,
     Forecast,
     Node,
+    SpecialEvent,
 )
+from app.models.event_impact import EventImpact
 from app.config import settings
 
 
@@ -473,3 +475,226 @@ class StatisticsAnalyzer:
             "total_diversions_today": daily_stats.total_diversions,
             "forecast_accuracy": accuracy.get("accuracy", 0.0),
         }
+
+    def get_event_hit_rate_comparison(
+        self, event_id: int, window_hours: int = 3
+    ) -> Dict:
+        event = (
+            self.db.query(SpecialEvent)
+            .filter(SpecialEvent.id == event_id)
+            .first()
+        )
+        if not event:
+            return {}
+
+        before_start = event.start_time - timedelta(hours=window_hours)
+        before_end = event.start_time
+        after_start = event.start_time
+        after_end = event.start_time + timedelta(hours=window_hours)
+
+        before_warnings = self._get_warnings_in_period(before_start, before_end)
+        after_warnings = self._get_warnings_in_period(after_start, after_end)
+
+        before_stats = self._calculate_warning_stats(before_warnings)
+        after_stats = self._calculate_warning_stats(after_warnings)
+
+        event_related_after = [
+            w for w in after_warnings if w.related_event_id == event_id
+        ]
+        non_event_after = [
+            w for w in after_warnings if w.related_event_id != event_id
+        ]
+        event_hit = sum(1 for w in event_related_after if w.hit_result == "hit")
+        event_verified = sum(1 for w in event_related_after if w.is_verified)
+
+        return {
+            "event_id": event_id,
+            "event_title": event.title,
+            "event_type": event.event_type_cn,
+            "window_hours": window_hours,
+            "before": {
+                "period_start": before_start.isoformat(),
+                "period_end": before_end.isoformat(),
+                "total_warnings": before_stats["total_warnings"],
+                "hit_rate": before_stats["warning_hit_rate"],
+                "hits": before_stats["warning_hits"],
+                "false_alarms": before_stats["false_alarms"],
+            },
+            "after": {
+                "period_start": after_start.isoformat(),
+                "period_end": after_end.isoformat(),
+                "total_warnings": after_stats["total_warnings"],
+                "hit_rate": after_stats["warning_hit_rate"],
+                "hits": after_stats["warning_hits"],
+                "false_alarms": after_stats["false_alarms"],
+            },
+            "event_triggered_warnings": len(event_related_after),
+            "event_triggered_hit_rate": round(
+                event_hit / event_verified, 4
+            ) if event_verified > 0 else 0.0,
+            "non_event_warnings": len(non_event_after),
+            "hit_rate_change": round(
+                after_stats["warning_hit_rate"] - before_stats["warning_hit_rate"], 4
+            ),
+        }
+
+    def get_event_response_comparison(
+        self, event_id: int, window_hours: int = 3
+    ) -> Dict:
+        event = (
+            self.db.query(SpecialEvent)
+            .filter(SpecialEvent.id == event_id)
+            .first()
+        )
+        if not event:
+            return {}
+
+        before_start = event.start_time - timedelta(hours=window_hours)
+        before_end = event.start_time
+        after_start = event.start_time
+        after_end = event.start_time + timedelta(hours=window_hours)
+
+        before_dispatches = (
+            self.db.query(DispatchAdvice)
+            .filter(
+                DispatchAdvice.created_at >= before_start,
+                DispatchAdvice.created_at < before_end,
+            )
+            .all()
+        )
+        after_dispatches = (
+            self.db.query(DispatchAdvice)
+            .filter(
+                DispatchAdvice.created_at >= after_start,
+                DispatchAdvice.created_at < after_end,
+            )
+            .all()
+        )
+
+        before_response = [
+            d.response_minutes for d in before_dispatches if d.response_minutes is not None
+        ]
+        after_response = [
+            d.response_minutes for d in after_dispatches if d.response_minutes is not None
+        ]
+
+        before_avg = round(float(np.mean(before_response)), 2) if before_response else 0.0
+        after_avg = round(float(np.mean(after_response)), 2) if after_response else 0.0
+
+        event_warning_ids = {
+            w.id
+            for w in self.db.query(Warning)
+            .filter(Warning.related_event_id == event_id)
+            .all()
+        }
+        event_dispatches = [
+            d for d in after_dispatches if d.warning_id in event_warning_ids
+        ]
+        event_response = [
+            d.response_minutes for d in event_dispatches if d.response_minutes is not None
+        ]
+        event_avg = round(float(np.mean(event_response)), 2) if event_response else 0.0
+
+        impacts = (
+            self.db.query(EventImpact)
+            .filter(EventImpact.event_id == event_id)
+            .all()
+        )
+
+        return {
+            "event_id": event_id,
+            "event_title": event.title,
+            "window_hours": window_hours,
+            "before": {
+                "total_dispatches": len(before_dispatches),
+                "avg_response_minutes": before_avg,
+                "accepted": sum(
+                    1 for d in before_dispatches if d.status in ["accepted", "executed"]
+                ),
+            },
+            "after": {
+                "total_dispatches": len(after_dispatches),
+                "avg_response_minutes": after_avg,
+                "accepted": sum(
+                    1 for d in after_dispatches if d.status in ["accepted", "executed"]
+                ),
+            },
+            "event_triggered": {
+                "total_dispatches": len(event_dispatches),
+                "avg_response_minutes": event_avg,
+                "accepted": sum(
+                    1 for d in event_dispatches if d.status in ["accepted", "executed"]
+                ),
+            },
+            "response_time_change": round(after_avg - before_avg, 2),
+            "congestion_delta_avg": round(
+                float(np.mean([i.congestion_after_score - i.congestion_before_score for i in impacts]))
+                if impacts else 0.0, 4
+            ),
+            "nodes_escalated": sum(
+                1 for i in impacts if i.congestion_after_level != i.congestion_before_level
+            ),
+        }
+
+    def get_all_events_impact_overview(self, days: int = 7) -> List[Dict]:
+        since = datetime.utcnow() - timedelta(days=days)
+
+        events = (
+            self.db.query(SpecialEvent)
+            .filter(SpecialEvent.start_time >= since)
+            .order_by(SpecialEvent.start_time.desc())
+            .all()
+        )
+
+        result = []
+        for event in events:
+            impacts = (
+                self.db.query(EventImpact)
+                .filter(EventImpact.event_id == event.id)
+                .all()
+            )
+
+            if not impacts:
+                continue
+
+            avg_delta = round(
+                float(np.mean([
+                    i.congestion_after_score - i.congestion_before_score
+                    for i in impacts
+                ])), 4
+            )
+            nodes_escalated = sum(
+                1 for i in impacts if i.congestion_after_level != i.congestion_before_level
+            )
+            total_warnings_triggered = sum(i.warnings_triggered for i in impacts)
+            total_advices = sum(i.advices_generated for i in impacts)
+
+            event_warning_ids = {
+                w.id
+                for w in self.db.query(Warning)
+                .filter(Warning.related_event_id == event.id, Warning.is_verified == True)
+                .all()
+            }
+            hits = sum(
+                1
+                for w in self.db.query(Warning)
+                .filter(Warning.id.in_(event_warning_ids), Warning.hit_result == "hit")
+                .all()
+            )
+            hit_rate = round(hits / len(event_warning_ids), 4) if event_warning_ids else 0.0
+
+            result.append({
+                "event_id": event.id,
+                "event_type": event.event_type_cn,
+                "title": event.title,
+                "start_time": event.start_time.isoformat(),
+                "risk_multiplier": event.risk_multiplier,
+                "affected_nodes": len(impacts),
+                "avg_congestion_delta": avg_delta,
+                "nodes_escalated": nodes_escalated,
+                "warnings_triggered": total_warnings_triggered,
+                "advices_generated": total_advices,
+                "hit_rate": hit_rate,
+            })
+
+        return result
